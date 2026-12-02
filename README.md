@@ -7,6 +7,10 @@ ESP32 TTGO LCD
 
 ## ESPHOME
 Create new device in ESPHOME using the provided YAML  
+
+use esp-tesla-ble-display.yaml for esp32 ttgo with lcd  
+use esp-tesla-ble.yaml for generic esp32 without screen  
+
 Upload the 2 image files to your esphome directory in HA (\config\esphome\car_150x75.jpg and \config\esphome\tesla_header.png)  
 Start your ESP and add to Home Assistant via the Esphome integration
 
