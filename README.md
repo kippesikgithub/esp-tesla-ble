@@ -1,17 +1,15 @@
-# esp-tesla-ble
-Ble controll over your Tesla via Esp32  
-ESP32 TTGO LCD  
-2 dashboards, switch by using button 1 on esp32 ttgo lcd  
+ 
+
+# 🚗 Tesla BLE Display voor LilyGO TTGO T-Display (ESPHome)
+
+Een compact, draadloos statusscherm voor je Tesla op basis van een **LilyGO TTGO T-Display (ESP32)** en **ESPHome**. Dit project maakt rechtstreeks via **Bluetooth Low Energy (BLE)** verbinding met je auto—zonder afhankelijk te zijn van cloud-API's—en biedt **twee overzichtelijke dashboards** waartussen je met één druk op de knop wisselt.
+
 <img width="632" height="358" alt="image" src="https://github.com/user-attachments/assets/fad92419-eda5-4b83-8c9d-72355a6ccc00" />  
 <img width="613" height="358" alt="image" src="https://github.com/user-attachments/assets/840c8db9-02e2-435f-beb6-45901d9d5291" />  
 
 ## ESPHOME Config
 use esp-tesla-ble-display.yaml for **esp32 ttgo with lcd**  
-use esp-tesla-ble.yaml for **generic esp32 without screen**  
-
-# 🚗 Tesla BLE Display voor LilyGO TTGO T-Display (ESPHome)
-
-Een compact, draadloos statusscherm voor je Tesla op basis van een **LilyGO TTGO T-Display (ESP32)** en **ESPHome**. Dit project maakt rechtstreeks via **Bluetooth Low Energy (BLE)** verbinding met je auto—zonder afhankelijk te zijn van cloud-API's—en biedt **twee overzichtelijke dashboards** waartussen je met één druk op de knop wisselt.
+use esp-tesla-ble.yaml for **generic esp32 without screen** 
 
 ---
 
