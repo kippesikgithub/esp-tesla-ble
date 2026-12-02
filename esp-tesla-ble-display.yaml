@@ -1,0 +1,448 @@
+substitutions:
+  friendly_name: esp-tesla-ble-display
+  device_name: esp-tesla-ble-display
+  device_description: Tesla BLE met T-Display
+  ble_mac_address: !secret ble_mac_address
+  tesla_vin: !secret tesla_vin
+  charging_amps_max: "32"
+
+  # --- Bord: LilyGO TTGO T-Display v1.1 (gewone ESP32) ---
+  board: "esp32dev"
+  variant: "ESP32"
+
+  # --- Sensor-ID's uit packages/client.yml van de Tesla BLE-repo ---
+  # Alleen "driver_temp" is bevestigd. De rest is een gok op basis van de
+  # entiteitsnamen. Geeft de build "Couldn't find ID 'xxx'"? Zoek in client.yml
+  # de sensor met de naam uit de comment en kopieer zijn id: hierheen.
+  id_soc: charge_state         # sensor  "Charge level" -> controleer dat dit een % toont, geen afstand
+  id_charging: charge_rate      # sensor  "Charge rate": > 0 betekent aan het laden
+  id_climate: is_climate_on     # binary  "Climate"
+  id_climate_temp: driver_temp  # sensor  "Climate temperature"
+  id_interior: internal_temp    # sensor  "Interior temperature"
+  id_locked: is_unlocked        # binary  "Doors": true = ONTGRENDELD
+  id_ble: ble_signal            # sensor  "BLE signal" (RSSI)
+  # Betekent "true" bij de vergrendelingssensor VERGRENDELD? Dan "true".
+  # Is het ontgrendeld (zoals bij is_unlocked), dan "false".
+  locked_means_true: "false"
+
+api:
+
+packages:
+  remote_package_files:
+    url: https://github.com/PedroKTFC/esphome-tesla-ble/
+    path: packages
+    files: [base.yml, common.yml, project.yml, client.yml]
+
+# ---------------------------------------------------------------------------
+# Scherm: ST7789 135x240, standaard pinout van de TTGO T-Display v1.1
+# ---------------------------------------------------------------------------
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO19
+
+# Backlight van de T-Display hangt aan GPIO4. Zonder deze regels blijft het scherm zwart.
+output:
+  - platform: gpio
+    pin: GPIO4
+    id: backlight_out
+
+light:
+  - platform: binary
+    name: "Display backlight"
+    id: backlight
+    output: backlight_out
+    restore_mode: ALWAYS_ON
+
+# ---------------------------------------------------------------------------
+# Pagina-beheer & Button 1 (GPIO35 op LilyGO TTGO T-Display v1.1)
+# ---------------------------------------------------------------------------
+globals:
+  - id: active_page
+    type: int
+    restore_value: false
+    initial_value: "0"
+
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO35
+      inverted: true
+    id: button_1
+    name: "Display Button 1"
+    filters:
+      - delayed_on: 50ms
+    on_press:
+      then:
+        - lambda: |-
+            id(active_page) = (id(active_page) + 1) % 2;
+        - component.update: tdisplay
+
+# Diagnose: toont vrij geheugen in de logs en in Home Assistant
+debug:
+  update_interval: 30s
+
+sensor:
+  - platform: debug
+    free:
+      name: "Heap free"
+    block:
+      name: "Heap largest block"
+
+color:
+  - id: c_bg
+    hex: "0D1117"
+  - id: c_bg_dark
+    hex: "0A0C0E"
+  - id: c_card
+    hex: "121519"
+  - id: c_border
+    hex: "2D333B"
+  - id: c_white
+    hex: "FFFFFF"
+  - id: c_grey
+    hex: "8B929C"
+  - id: c_dgrey
+    hex: "3A3F47"
+  - id: c_green
+    hex: "4ADE80"
+  - id: c_green_dark
+    hex: "22C55E"
+  - id: c_amber
+    hex: "FBBF24"
+  - id: c_red
+    hex: "EF4444"
+  - id: c_tesla_red
+    hex: "E82127"
+  - id: c_blue
+    hex: "38BDF8"
+
+font:
+  - file:
+      type: gfonts
+      family: Roboto
+      weight: 700
+    id: font_big
+    size: 38
+    glyphs: "0123456789-"
+  - file:
+      type: gfonts
+      family: Roboto
+      weight: 700
+    id: font_p2_big
+    size: 24
+    glyphs: "0123456789-"
+  - file:
+      type: gfonts
+      family: Roboto
+      weight: 600
+    id: font_med
+    size: 15
+    glyphs: " %-.0123456789°CF,"
+  - file:
+      type: gfonts
+      family: Roboto
+      weight: 500
+    id: font_small
+    size: 12
+    glyphs: " %-.0123456789:°ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+  - file:
+      type: gfonts
+      family: Roboto
+      weight: 400
+    id: font_tiny
+    size: 9
+    glyphs: " %-.0123456789:°ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz,"
+
+image:
+  - file: car_150x75.jpg
+    id: car_img
+    type: RGB565
+    resize: 150x75
+  - file: tesla_header.png
+    id: tesla_hdr_img
+    type: RGB565
+    resize: 150x45
+
+display:
+  - platform: mipi_spi
+    id: tdisplay
+    model: T-DISPLAY      # pinnen en afmetingen komen uit de voorinstelling
+    buffer_size: 25%      # klein geheugen: Tesla BLE heeft veel RAM nodig
+    rotation: 90          # verkeerd om of gespiegeld? Probeer 0, 180 of 270
+    update_interval: 1s
+    lambda: |-
+      // ----- Toestand uit de Tesla BLE-sensoren -----
+      // Verbonden = de signaalsterkte-sensor heeft een waarde
+      float ble_rssi = id(${id_ble}).state;
+      bool ble = !std::isnan(ble_rssi);
+      float soc = id(${id_soc}).state;
+      bool have = ble && !std::isnan(soc);
+      if (have) {
+        if (soc < 0) soc = 0;
+        if (soc > 100) soc = 100;
+      }
+      float chg_rate = id(${id_charging}).state;
+      bool charging = have && !std::isnan(chg_rate) && chg_rate > 0;
+      bool climate = id(${id_climate}).state;
+      bool locked = (id(${id_locked}).state == ${locked_means_true});
+      float climate_temp = id(${id_climate_temp}).state;
+      float interior = id(${id_interior}).state;
+
+      // =========================================================================
+      // PAGINA 1 (Originele interface - ongewijzigd)
+      // =========================================================================
+      if (id(active_page) == 0) {
+        it.fill(id(c_bg));
+
+        // ----- Foto van de Model 3 -----
+        it.image(4, 28, id(car_img));
+        if (!ble) {
+          // Zonder verbinding: foto donker maken met een schaakbordpatroon
+          for (int y = 28; y < 103; y++) {
+            for (int x = 4; x < 154; x++) {
+              if (((x + y) & 1) == 0) it.draw_pixel_at(x, y, id(c_bg));
+            }
+          }
+        }
+        Color border = charging ? id(c_green_dark) : id(c_dgrey);
+        it.rectangle(3, 27, 152, 77, border);
+        it.rectangle(4, 28, 150, 75, border);
+
+        // ----- Slot (linksboven) -----
+        Color lc = !ble ? id(c_grey) : (locked ? id(c_green) : id(c_amber));
+        it.filled_rectangle(8, 12, 10, 8, lc);
+        if (locked || !ble) {
+          it.rectangle(10, 4, 6, 9, lc);
+          it.rectangle(11, 5, 4, 8, lc);
+        } else {
+          it.line(10, 12, 10, 4, lc);
+          it.line(11, 12, 11, 4, lc);
+          it.line(10, 4, 16, 4, lc);
+          it.line(10, 5, 16, 5, lc);
+          it.line(16, 4, 16, 6, lc);
+          it.line(15, 4, 15, 6, lc);
+        }
+        const char *lock_txt = !ble ? "Offline" : (locked ? "Locked" : "Unlocked");
+        it.printf(22, 19, id(font_small), lc, TextAlign::BASELINE_LEFT, "%s", lock_txt);
+
+        // ----- BLE-status (rechtsboven) -----
+        it.filled_circle(226, 13, 3, ble ? id(c_green) : id(c_red));
+        it.printf(220, 17, id(font_tiny), id(c_grey), TextAlign::BASELINE_RIGHT, "BLE");
+
+        // ----- Batterijpercentage (groot) -----
+        char buf[8];
+        if (have) snprintf(buf, sizeof(buf), "%.0f", soc);
+        else snprintf(buf, sizeof(buf), "--");
+        it.printf(160, 66, id(font_big), id(c_white), TextAlign::BASELINE_LEFT, "%s", buf);
+        int bx, by, bw, bh;
+        it.get_text_bounds(160, 66, buf, id(font_big), TextAlign::BASELINE_LEFT, &bx, &by, &bw, &bh);
+        it.printf(160 + bw + 3, 66, id(font_med), id(c_grey), TextAlign::BASELINE_LEFT, "%%");
+
+        // ----- Laadstatus -----
+        if (charging) {
+          it.filled_triangle(166, 72, 158, 82, 164, 82, id(c_green));
+          it.filled_triangle(160, 80, 166, 80, 158, 91, id(c_green));
+          it.printf(173, 86, id(font_small), id(c_green), TextAlign::BASELINE_LEFT, "Charging");
+        } else {
+          const char *ctxt = have ? "Not charging" : "No data";
+          it.printf(160, 86, id(font_small), id(c_grey), TextAlign::BASELINE_LEFT, "%s", ctxt);
+        }
+
+        // ----- Climate: aan = ingestelde temp, uit = binnentemperatuur -----
+        if (ble && climate) {
+          // sneeuwvlokje
+          for (int dx = 0; dx < 2; dx++) {
+            it.line(166 + dx, 96, 166 + dx, 108, id(c_blue));
+            it.line(161 + dx, 99, 171 + dx, 105, id(c_blue));
+            it.line(161 + dx, 105, 171 + dx, 99, id(c_blue));
+          }
+          if (!std::isnan(climate_temp))
+            it.printf(176, 107, id(font_med), id(c_white), TextAlign::BASELINE_LEFT, "%.0f°C", climate_temp);
+          else
+            it.printf(176, 107, id(font_med), id(c_white), TextAlign::BASELINE_LEFT, "--°C");
+          it.printf(214, 107, id(font_small), id(c_blue), TextAlign::BASELINE_LEFT, "On");
+        } else {
+          // thermometer
+          it.rectangle(164, 93, 4, 11, id(c_grey));
+          it.filled_circle(166, 106, 3, id(c_grey));
+          if (ble && !std::isnan(interior))
+            it.printf(174, 104, id(font_med), id(c_white), TextAlign::BASELINE_LEFT, "%.0f°C", interior);
+          else
+            it.printf(174, 104, id(font_med), id(c_grey), TextAlign::BASELINE_LEFT, "--°C");
+          it.printf(214, 104, id(font_small), id(c_grey), TextAlign::BASELINE_LEFT, "Off");
+          it.printf(174, 113, id(font_tiny), id(c_grey), TextAlign::BASELINE_LEFT, "interior");
+        }
+
+        // ----- Batterijbalk onderaan -----
+        it.rectangle(8, 116, 224, 12, id(c_dgrey));
+        if (have) {
+          int w = (int)(220.0f * soc / 100.0f);
+          Color bar = soc <= 10 ? id(c_red) : (soc <= 20 ? id(c_amber) : id(c_green));
+          if (w > 0) it.filled_rectangle(10, 118, w, 8, bar);
+        }
+
+      // =========================================================================
+      // PAGINA 2 (Bento-dashboard met header en 4 kaarten)
+      // =========================================================================
+      } else {
+        it.fill(id(c_bg_dark));
+
+        // ----- Header afbeelding rechtsboven (150x45) -----
+        it.image(90, 0, id(tesla_hdr_img));
+        if (!ble) {
+          for (int y = 0; y < 45; y++) {
+            for (int x = 90; x < 240; x++) {
+              if (((x + y) & 1) == 0) it.draw_pixel_at(x, y, id(c_bg_dark));
+            }
+          }
+        }
+
+        // ----- TESLA woordmerk linksboven -----
+        // T
+        it.filled_rectangle(10, 13, 12, 2, id(c_white));
+        it.filled_rectangle(15, 15, 2, 8, id(c_white));
+        // E
+        it.filled_rectangle(27, 13, 12, 2, id(c_white));
+        it.filled_rectangle(27, 17, 11, 2, id(c_white));
+        it.filled_rectangle(27, 21, 12, 2, id(c_white));
+        // S
+        it.filled_rectangle(44, 13, 12, 2, id(c_white));
+        it.filled_rectangle(44, 14, 2, 4, id(c_white));
+        it.filled_rectangle(44, 17, 12, 2, id(c_white));
+        it.filled_rectangle(54, 18, 2, 4, id(c_white));
+        it.filled_rectangle(44, 21, 12, 2, id(c_white));
+        // L
+        it.filled_rectangle(61, 13, 2, 10, id(c_white));
+        it.filled_rectangle(61, 21, 12, 2, id(c_white));
+        // A
+        it.filled_rectangle(78, 13, 12, 2, id(c_white));
+        it.filled_rectangle(78, 17, 12, 2, id(c_white));
+        it.filled_rectangle(78, 17, 2, 6, id(c_white));
+        it.filled_rectangle(88, 17, 2, 6, id(c_white));
+
+        // ----- Bluetooth-icoon (blauw = verbonden, rood = offline) -----
+        Color bt_col = ble ? id(c_blue) : id(c_red);
+        int bx = 100, by = 17;
+        it.line(bx, by - 6, bx, by + 6, bt_col);
+        it.line(bx, by - 6, bx + 4, by - 3, bt_col);
+        it.line(bx + 4, by - 3, bx - 3, by + 3, bt_col);
+        it.line(bx - 3, by - 3, bx + 4, by + 3, bt_col);
+        it.line(bx + 4, by + 3, bx, by + 6, bt_col);
+
+        // ----- Rode accentlijn onder TESLA -----
+        it.line(8, 31, 95, 31, id(c_tesla_red));
+        it.line(8, 32, 95, 32, id(c_tesla_red));
+
+        // ----- 4 Bento-kaarten tekenen -----
+        int cx[4] = {4, 122, 4, 122};
+        int cy[4] = {46, 46, 91, 91};
+        int cw = 114, ch = 42;
+        for (int i = 0; i < 4; i++) {
+          it.filled_rectangle(cx[i] + 1, cy[i] + 1, cw - 2, ch - 2, id(c_card));
+          it.rectangle(cx[i], cy[i], cw, ch, id(c_border));
+        }
+
+        // ===== KAART 1 (Linksboven): Batterij-icoon + Percentage =====
+        it.rectangle(11, 58, 32, 19, id(c_white));
+        it.rectangle(12, 59, 30, 17, id(c_white));
+        it.filled_rectangle(43, 63, 3, 9, id(c_white));
+        if (have) {
+          int segs = (int)((soc + 10.0f) / 20.0f);
+          if (segs > 5) segs = 5;
+          if (segs < 0) segs = 0;
+          Color bat_col = soc <= 10 ? id(c_red) : (soc <= 20 ? id(c_amber) : id(c_green_dark));
+          for (int s = 0; s < segs; s++) {
+            it.filled_rectangle(14 + s * 5, 61, 4, 13, bat_col);
+          }
+        }
+        char buf[8];
+        if (have) snprintf(buf, sizeof(buf), "%.0f", soc);
+        else snprintf(buf, sizeof(buf), "--");
+        it.printf(51, 76, id(font_p2_big), id(c_white), TextAlign::BASELINE_LEFT, "%s", buf);
+        int tx, ty, tw, th;
+        it.get_text_bounds(51, 76, buf, id(font_p2_big), TextAlign::BASELINE_LEFT, &tx, &ty, &tw, &th);
+        it.printf(51 + tw + 2, 76, id(font_med), id(c_white), TextAlign::BASELINE_LEFT, "%%");
+
+        // ===== KAART 2 (Rechtsboven): Laadstatus =====
+        Color plug_col = charging ? id(c_white) : id(c_grey);
+        it.filled_rectangle(134, 54, 2, 5, plug_col);
+        it.filled_rectangle(140, 54, 2, 5, plug_col);
+        it.filled_rectangle(131, 59, 14, 10, plug_col);
+        it.filled_rectangle(137, 69, 2, 10, plug_col);
+        it.line(151, 53, 151, 81, id(c_border));
+
+        if (charging) {
+          it.printf(155, 66, id(font_tiny), id(c_white), TextAlign::BASELINE_LEFT, "AAN HET LADEN");
+          it.filled_rectangle(155, 73, 72, 2, id(c_tesla_red));
+        } else {
+          const char *st = have ? "NIET LADEND" : "GEEN DATA";
+          it.printf(155, 66, id(font_tiny), id(c_grey), TextAlign::BASELINE_LEFT, "%s", st);
+          it.filled_rectangle(155, 73, 72, 2, id(c_dgrey));
+        }
+
+        // ===== KAART 3 (Linksonder): Klimaat =====
+        if (ble && climate) {
+          int fx = 21, fy = 112;
+          it.line(fx - 7, fy, fx + 7, fy, id(c_white));
+          it.line(fx, fy - 7, fx, fy + 7, id(c_white));
+          it.line(fx - 5, fy - 5, fx + 5, fy + 5, id(c_white));
+          it.line(fx - 5, fy + 5, fx + 5, fy - 5, id(c_white));
+          it.filled_circle(fx, fy, 2, id(c_card));
+          it.circle(fx, fy, 2, id(c_white));
+          it.line(35, 98, 35, 126, id(c_border));
+
+          it.printf(40, 106, id(font_tiny), id(c_grey), TextAlign::BASELINE_LEFT, "KLIMAAT AAN");
+          if (!std::isnan(climate_temp)) {
+            char tbuf[12];
+            snprintf(tbuf, sizeof(tbuf), "%.1f°C", climate_temp);
+            for (int k = 0; tbuf[k]; k++) if (tbuf[k] == '.') tbuf[k] = ',';
+            it.printf(40, 123, id(font_med), id(c_white), TextAlign::BASELINE_LEFT, "%s", tbuf);
+          } else {
+            it.printf(40, 123, id(font_med), id(c_white), TextAlign::BASELINE_LEFT, "--°C");
+          }
+        } else {
+          // Thermometer bij uitgeschakeld klimaat
+          it.rectangle(19, 102, 4, 12, id(c_grey));
+          it.filled_circle(21, 116, 3, id(c_grey));
+          it.line(35, 98, 35, 126, id(c_border));
+
+          it.printf(40, 106, id(font_tiny), id(c_grey), TextAlign::BASELINE_LEFT, "KLIMAAT UIT");
+          if (ble && !std::isnan(interior)) {
+            char ibuf[12];
+            snprintf(ibuf, sizeof(ibuf), "%.1f°C", interior);
+            for (int k = 0; ibuf[k]; k++) if (ibuf[k] == '.') ibuf[k] = ',';
+            it.printf(40, 123, id(font_med), id(c_grey), TextAlign::BASELINE_LEFT, "%s", ibuf);
+          } else {
+            it.printf(40, 123, id(font_med), id(c_grey), TextAlign::BASELINE_LEFT, "--°C");
+          }
+        }
+
+        // ===== KAART 4 (Rechtsonder): Vergrendeling =====
+        Color lock_col = !ble ? id(c_grey) : (locked ? id(c_white) : id(c_amber));
+        if (locked || !ble) {
+          it.rectangle(132, 100, 11, 10, lock_col);
+          it.rectangle(133, 101, 9, 9, lock_col);
+        } else {
+          // Open beugel
+          it.line(132, 109, 132, 100, lock_col);
+          it.line(133, 109, 133, 100, lock_col);
+          it.line(132, 100, 142, 100, lock_col);
+          it.line(132, 101, 142, 101, lock_col);
+          it.line(142, 100, 142, 103, lock_col);
+        }
+        it.filled_rectangle(130, 109, 15, 12, lock_col);
+        it.filled_circle(137, 113, 2, id(c_card));
+        it.filled_rectangle(137, 114, 2, 4, id(c_card));
+        it.line(151, 98, 151, 126, id(c_border));
+
+        if (!ble) {
+          it.printf(155, 111, id(font_tiny), id(c_grey), TextAlign::BASELINE_LEFT, "OFFLINE");
+          it.filled_rectangle(155, 118, 72, 2, id(c_dgrey));
+        } else if (locked) {
+          it.printf(155, 111, id(font_tiny), id(c_white), TextAlign::BASELINE_LEFT, "VERGRENDELD");
+          it.filled_rectangle(155, 118, 72, 2, id(c_tesla_red));
+        } else {
+          it.printf(155, 111, id(font_tiny), id(c_amber), TextAlign::BASELINE_LEFT, "ONTGRENDELD");
+          it.filled_rectangle(155, 118, 72, 2, id(c_amber));
+        }
+      }
